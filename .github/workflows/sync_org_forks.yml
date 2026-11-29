@@ -19,6 +19,7 @@ concurrency:
 jobs:
   sync:
     if: github.repository == 'hugegraph/actions' && github.ref_name == github.event.repository.default_branch
+    environment: fork-sync
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -36,7 +37,7 @@ jobs:
             oink
         run: |
           if [[ -z "$GH_TOKEN" ]]; then
-            echo '::error::FORK_SYNC_TOKEN is missing or unavailable to hugegraph/actions.'
+            echo '::error::FORK_SYNC_TOKEN is missing. Configure it in the fork-sync environment.'
             exit 1
           fi
 
@@ -45,14 +46,12 @@ jobs:
           }
 
           report() {
-            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-              printf '| %s | %s | %s | %s | %s |\n' "$@" >> "$GITHUB_STEP_SUMMARY"
-            fi
+            printf '| %s | %s | %s | %s | %s |\n' "$@" >> "$GITHUB_STEP_SUMMARY"
           }
 
           sync_fork() {
-            local fork="hugegraph/$1" info full_name branch parent parent_branch ref before upstream
-            local comparison status updated after upstream_after
+            local fork="$1" info full_name branch parent parent_branch ref
+            local comparison ahead updated upstream_after
 
             info=$(api "repos/$fork" --jq '[.full_name, .default_branch, .parent.full_name, .parent.default_branch] | join("\t")') || return 1
             IFS=$'\t' read -r full_name branch parent parent_branch <<< "$info"
@@ -69,8 +68,9 @@ jobs:
               return 1
             fi
             if [[ "$before" == "$upstream" ]]; then
-              report "$fork" "$before" "$upstream" "$before" 'Already current'
-              return
+              after=$before
+              result='Already current'
+              return 0
             fi
 
             comparison=$(api "repos/$parent/compare/$before...$upstream?per_page=1" \
@@ -79,37 +79,48 @@ jobs:
               '.status == "ahead" and .behind_by == 0 and .merge_base == $before' \
               <<< "$comparison" > /dev/null; then
               echo "$fork $branch ($before) cannot fast-forward to $parent ($upstream): $comparison" >&2
-              report "$fork" "$before" "$upstream" '—' 'Blocked by history'
+              result='Blocked by history'
               return 1
             fi
 
             if [[ "$DRY_RUN" == true ]]; then
-              status=$(jq -r '.ahead_by' <<< "$comparison") || return 1
-              report "$fork" "$before" "$upstream" "$before" "Fast-forward available ($status commits)"
-              return
+              ahead=$(jq -r '.ahead_by' <<< "$comparison") || return 1
+              after=$before
+              result="Fast-forward available ($ahead commits)"
+              return 0
             fi
 
             # Pin the reviewed SHA and let GitHub enforce fast-forward atomically.
             updated=$(api --method PATCH "repos/$fork/git/refs/heads/$ref" \
-              -f sha="$upstream" -F force=false --jq '.object.sha') || return 1
+              -f sha="$upstream" -F force=false --jq '.object.sha') || {
+              result='Ref update rejected or unconfirmed'
+              echo "$fork $branch could not confirm the fast-forward to $upstream. Check token permissions and branch rules in addition to the API error." >&2
+              return 1
+            }
             after=$(api "repos/$fork/git/ref/heads/$ref" --jq '.object.sha') || return 1
-            upstream_after=$(api "repos/$parent/git/ref/heads/$ref" --jq '.object.sha') || return 1
-            if [[ "$updated" != "$upstream" || "$after" != "$upstream_after" ]]; then
-              echo "$fork $branch SHA verification failed. Before=$before requested=$upstream updated=$updated fork=$after upstream=$upstream_after. Re-run after checking both heads." >&2
-              report "$fork" "$before" "$upstream_after" "$after" 'Verification failed'
+            if [[ "$updated" != "$upstream" || "$after" != "$upstream" ]]; then
+              echo "$fork $branch SHA verification failed. Before=$before requested=$upstream updated=$updated fork=$after. Re-run after checking both heads." >&2
+              result='Verification failed'
               return 1
             fi
-            report "$fork" "$before" "$upstream_after" "$after" 'Fast-forwarded'
+            upstream_after=$(api "repos/$parent/git/ref/heads/$ref" --jq '.object.sha') || return 1
+            if [[ "$upstream_after" == "$upstream" ]]; then
+              result='Fast-forwarded'
+            else
+              result="Fast-forwarded; upstream moved to $upstream_after"
+            fi
           }
 
-          report 'Fork' 'Before' 'Upstream' 'After' 'Result'
+          report 'Fork' 'Before' 'Upstream (compared)' 'After' 'Result'
           report '---' '---' '---' '---' '---'
           failed=0
           while IFS= read -r fork; do
             [[ -n "$fork" ]] || continue
-            if ! sync_fork "$fork"; then
+            before='' upstream='' after='' result='Error; see logs'
+            if ! sync_fork "hugegraph/$fork"; then
               echo "::error::Fork sync failed for hugegraph/$fork. See preceding diagnostics."
               failed=1
             fi
+            report "hugegraph/$fork" "${before:-—}" "${upstream:-—}" "${after:-—}" "$result"
           done <<< "$FORKS"
           exit "$failed"
