@@ -1,4 +1,4 @@
-name: Sync organization forks
+name: Sync upstream commits
 
 on:
   schedule:
