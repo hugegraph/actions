@@ -2,6 +2,15 @@
 
 For workflow inputs and everyday use, see the [README](../README.md).
 
+## Organization fork sync
+
+[Sync organization forks](../.github/workflows/sync_org_forks.yml) runs hourly at minute 23. A manual run defaults to dry-run and reports both branch SHAs. Turn off `dry_run` to apply fast-forwards and record the resulting SHAs. Investigate failed runs in Actions. If the fork has commits of its own or the default branches differ, reconcile the histories or settings before retrying.
+
+- Store `FORK_SYNC_TOKEN` as an organization Actions secret with **Selected repositories** set to `hugegraph/actions` only. Use a fine-grained PAT owned by `hugegraph`, restricted to the forks listed under `FORKS`. Grant **Contents: read and write** and **Workflows: read and write** for updates that touch workflow files. GitHub grants **Metadata: read** automatically.
+- Set a 90-day expiration or follow the organization's shorter limit. Set a maintainer reminder seven days before expiration. Rotate the secret, run dry-run with the replacement, verify the next fast-forward, and revoke the previous token.
+- To add a fork, grant it access on the existing PAT and add one line under `FORKS`. Run a manual dry-run and check the new row, then verify the next write run. To remove a fork, delete its line, check the next manual dry-run, and remove its PAT access. Secret visibility stays scoped to `hugegraph/actions` in both cases.
+- Before cutover, verify a non-forced fast-forward that changes a workflow file and repeat the run to confirm it skips an equal SHA. Disable **Upstream Sync** (`sync.yml`) in the `hugegraph/hugegraph-ai` fork before enabling the hourly schedule. The workflow can merge histories and restore old workflow files. Its upstream copy serves other forks, so disable it in the fork's Actions settings and leave the upstream file in place.
+
 ## Registry access
 
 ### Docker Hub and GHCR
