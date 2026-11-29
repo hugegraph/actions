@@ -4,7 +4,7 @@ For workflow inputs and everyday use, see the [README](../README.md).
 
 ## Organization fork sync
 
-[Sync organization forks](../.github/workflows/sync_org_forks.yml) runs hourly at minute 23. A manual run defaults to dry-run. Turn off `dry_run` to apply fast-forwards. Every run records the result and available SHAs for each fork in its Actions summary. If the fork has commits of its own or the default branches differ, reconcile the histories or settings before retrying.
+[Sync upstream commits](../.github/workflows/sync_org_forks.yml) runs hourly at minute 23. A manual run defaults to dry-run. Turn off `dry_run` to apply fast-forwards. Every run records the result and available SHAs for each fork in its Actions summary. If the fork has commits of its own or the default branches differ, reconcile the histories or settings before retrying.
 
 - Create the `fork-sync` environment in `hugegraph/actions`. Under **Deployment branches and tags**, choose **Selected branches and tags** and add `master` as the only branch rule. Store `FORK_SYNC_TOKEN` as an environment secret and remove any previous repository or organization secret of the same name accessible to `hugegraph/actions`.
 - Have a maintainer create a dedicated fine-grained PAT with `hugegraph` as **Resource owner** and only the repositories under `FORKS` selected. Grant **Contents: read and write** and **Workflows: read and write**. GitHub grants **Metadata: read** automatically. Obtain organization approval if required. The token holder must already qualify for direct ref updates under every applicable ruleset on the target branch. GitHub rejects updates that the token holder cannot make. Check the existing rulesets for HugeGraph, Toolchain, Computer, and Doc before rollout.
