@@ -32,7 +32,7 @@ schema.vertexLabel(label).useCustomizeStringId().properties(textKey, numberKey).
 schema.edgeLabel(edgeLabel).sourceLabel(label).targetLabel(label).properties(numberKey).ifNotExist().create()
 schema.indexLabel('helm_ci_value_idx_v2').onV(label).secondary().by(textKey).ifNotExist().create()
 schema.checkAttachedIndexesReady()
-g.V(a, b, rolledBack).count().next()
+'helm-ci setup passed'
 
 // phase: create
 g.addV(label).property(T.id, a).property(textKey, run + '-__PAIR__-a').property(numberKey, 11).iterate()
@@ -65,6 +65,7 @@ g.V(a, b, rolledBack).drop().iterate()
   firstNumber:g.V(a).values(numberKey).toList(),
   secondNumber:g.V(b).values(numberKey).toList(),
   outgoing:g.V(a).out(edgeLabel).id().toList(),
+  incomingEdges:g.V(b).inE(edgeLabel).count().next(),
   incoming:g.V(b).in(edgeLabel).id().toList(),
   weights:g.V(a).outE(edgeLabel).values(numberKey).toList(),
   edgeIds:g.V(a).outE(edgeLabel).id().toList(),

@@ -65,7 +65,7 @@ def check_snapshot(data, run, state):
     for key, value in expected.items():
         if data[key] != value:
             raise ValueError(f"{state}.{key}: expected {value}, got {data[key]}")
-    if len(data["edgeIds"]) != int(linked):
+    if len(data["edgeIds"]) != int(linked) or data["incomingEdges"] != int(linked):
         raise ValueError(f"{state}: unexpected edge IDs")
     return data["edgeIds"]
 
@@ -73,14 +73,16 @@ def check_snapshot(data, run, state):
 def probe(run, phase, request):
     queries = scripts(run)
 
-    def query(name, script=None):
+    def query(name, script=None, bindings=None):
         body = {"gremlin": script or queries[name],
                 "aliases": {"graph": "DEFAULT-hugegraph", "g": "__g_DEFAULT-hugegraph"}}
+        if bindings:
+            body["bindings"] = bindings
         code, response = request(name, "/gremlin", json.dumps(body))
         if name == "rollback":
             # Only our deliberate failure after all three mutations counts.
             if (code == 500 and response.get("exception") == "java.lang.AssertionError"
-                    and response.get("message", "").startswith("helm-ci-rollback.")):
+                    and str(response.get("message")).startswith("helm-ci-rollback.")):
                 return
             raise ValueError(f"Expected rollback assertion, got HTTP {code}: {response.get('message')}")
         if code != 200 or response.get("status", {}).get("code") != 200:
@@ -116,12 +118,25 @@ def probe(run, phase, request):
         edge_id, = snapshot("sentinel")
         query("cleanup")
         snapshot("empty")
-        if query("deleted-edge", f"g.E({json.dumps(edge_id)}).count().next()") != 0:
+        if query("deleted-edge", "g.E(edgeId).count().next()", {"edgeId": edge_id}) != 0:
             raise ValueError("Deleted edge still exists")
         return
     elif phase != "verify":
         raise ValueError(f"Unknown phase: {phase}")
     snapshot("sentinel")
+
+
+def parse_response(name, output):
+    payload, _, status = output.rstrip().rpartition("\n")
+    if not status.isdigit():
+        raise ValueError(f"{name}: missing HTTP status")
+    try:
+        response = json.loads(payload)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{name}: HTTP {status}, invalid JSON: {payload[:160]!r}") from error
+    if not isinstance(response, dict):
+        raise ValueError(f"{name}: HTTP {status}, expected a JSON object")
+    return int(status), response
 
 
 def main():
@@ -133,8 +148,11 @@ def main():
     def request(name, path, body):
         print(f"Helm smoke: {phase}/{name}", flush=True)
         result = subprocess.run([*transport, path], input=body, text=True, stdout=subprocess.PIPE, check=True)
-        payload, status = result.stdout.rstrip().rsplit("\n", 1)
-        return int(status), json.loads(payload)
+        code, response = parse_response(name, result.stdout)
+        print(f"HTTP {code}", flush=True)
+        if name == "verify":
+            print(json.dumps(response.get("result", {}).get("data")), flush=True)
+        return code, response
 
     probe(run, phase, request)
 
