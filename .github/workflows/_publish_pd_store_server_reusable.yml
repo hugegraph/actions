@@ -851,7 +851,7 @@ jobs:
         set -euo pipefail
 
         gremlin_request() {
-          local label="$1" script="$2" payload response_file
+          local label="$1" script="$2" payload response_file curl_rc=0
           response_file="/tmp/hg-ci-gremlin-${label}.json"
           payload="$(
             jq -nc --arg gremlin "$script" \
@@ -864,9 +864,14 @@ jobs:
             --user "admin:$HUGEGRAPH_ADMIN_PASSWORD" \
             -H 'Content-Type: application/json' \
             --data-binary "$payload" \
-            http://127.0.0.1:8080/gremlin \
-            | tee "$response_file"
-          jq -e '.status.code == 200' "$response_file" >/dev/null
+            --output "$response_file" \
+            --write-out "Gremlin ${label} HTTP %{http_code}\\n" \
+            http://127.0.0.1:8080/gremlin || curl_rc=$?
+          if (( curl_rc != 0 )) || ! jq -e '.status.code == 200' "$response_file" >/dev/null; then
+            jq -r '.status.message // .message // .exception // "Unexpected Gremlin response"' \
+              "$response_file" >&2 || true
+            return "$((curl_rc == 0 ? 1 : curl_rc))"
+          fi
         }
 
         baseline_script="[[vertices:g.V().count().next(),edges:g.E().count().next(),names:g.V().values('name').order().toList(),markoCreated:g.V().has('person','name','marko').out('created').values('name').order().toList()]]"
