@@ -76,9 +76,9 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 rm -f "$evidence/validation.json"
 # Read just the single preset, without tar extraction or trusting archive paths.
-python3 - "$package" "$tmp" "$ci_dir/smoke.groovy" "$run_suffix" <<'PY'
+python3 - "$package" "$tmp" <<'PY'
 import pathlib, sys, tarfile
-package, out, smoke, run = sys.argv[1:]
+package, out = sys.argv[1:]
 with tarfile.open(package, 'r:gz') as archive:
     members = archive.getmembers()
     for member in members:
@@ -90,14 +90,8 @@ with tarfile.open(package, 'r:gz') as archive:
     if len(presets) != 1:
         raise SystemExit('Package must contain exactly one root values-single.yaml')
     pathlib.Path(out, 'values-single.yaml').write_bytes(archive.extractfile(presets[0]).read())
-import json
-script = pathlib.Path(smoke).read_text().replace('__HELM_CI_RUN__', 'helm-ci-' + run)
-for phase in ('exercise', 'verify', 'cleanup'):
-    rendered = script.replace('__HELM_CI_PHASE__', phase)
-    pathlib.Path(out, phase + '.groovy').write_text(rendered)
-    pathlib.Path(out, phase + '.json').write_text(json.dumps({
-        'gremlin': rendered, 'aliases': {'graph': 'DEFAULT-hugegraph'}}))
 PY
+python3 "$script_dir/helm_graph_probe.py" "helm-ci-$run_suffix" setup >"$tmp/setup.groovy"
 docker info >/dev/null
 # Mark before create so partial failures are also cleaned up.
 created=true
@@ -129,7 +123,7 @@ if [[ -n "${HELM_IMAGE_VALUES:-}" ]]; then
   values+=(-f "$HELM_IMAGE_VALUES")
 fi
 helm install "$release" "$package" --namespace "$namespace" --create-namespace \
-  "${values[@]}" --set-file "server.testGremlin=$tmp/exercise.groovy" \
+  "${values[@]}" --set-file "server.testGremlin=$tmp/setup.groovy" \
   --wait --timeout 15m >"$evidence/install.log" 2>&1
 for component in pd store server; do
   kubectl -n "$namespace" wait pod -l "app.kubernetes.io/instance=$release,app.kubernetes.io/component=$component" \
@@ -187,24 +181,30 @@ kubectl -n "$namespace" exec "$server_pod" -c server -- sh -ec '
   test "$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://127.0.0.1:8080/graphs)" = 401
 '
 helm test "$release" --namespace "$namespace" --logs --timeout 5m \
-  >"$evidence/helm-test.log" 2>&1
+  2>&1 | tee "$evidence/helm-test.log"
 
 request_phase() {
   local phase=$1 record=$2
   # The password stays inside the Server container and reaches curl via stdin.
   # The JSON body contains only this run's script, never credentials.
   # shellcheck disable=SC2016
-  kubectl --request-timeout=30s -n "$namespace" exec -i "$server_pod" -c server -- sh -ec '
+  python3 "$script_dir/helm_graph_probe.py" "helm-ci-$run_suffix" "$phase" \
+    kubectl --request-timeout=30s -n "$namespace" exec -i "$server_pod" -c server -- sh -ec '
     body=$(cat)
+    url="http://127.0.0.1:8080$1"
+    set -- "$url"
+    if [ -n "$body" ]; then
+      set -- --data-binary "$body" "$url"
+    fi
     auth=$(printf "admin:%s" "$PASSWORD" | base64 | tr -d "\r\n")
     printf '\''header = "Authorization: Basic %s"\n'\'' "$auth" |
-      curl --config - --fail-with-body --silent --show-error --compressed \
+      curl --config - --write-out "\n%{http_code}" --silent --show-error --compressed \
         --connect-timeout 3 --max-time 20 -H "Content-Type: application/json" \
-        --data-binary "$body" http://127.0.0.1:8080/gremlin
-  ' <"$tmp/$phase.json" >"$evidence/$record.json" 2>"$evidence/$record.stderr" || return 1
-  python3 "$script_dir/helm_smoke_checks.py" response "$phase" "$evidence/$record.json"
+        "$@"
+  ' sh 2>&1 | tee "$evidence/$record.log"
 }
 
+request_phase exercise exercise
 # A separate HTTP request must see the committed sentinel before any restart.
 request_phase verify before-restart
 kubectl -n "$namespace" get pods -o json >"$tmp/before-restart-pods.json"
@@ -278,7 +278,8 @@ pathlib.Path(target).write_text(json.dumps({'status': 'passed',
     'node_image': node, 'topology': {'pd': 1, 'store': 1, 'server': 1},
     'persistence': 'same two bound PVCs after Store/Server Pod recreation',
     'recovery': json.loads(pathlib.Path(target).with_name('recovery.json').read_text()),
-    'helm_test': 'Succeeded (schema, vertex/edge CRUD, index maintenance and rollback)',
+    'helm_test': 'Succeeded (schema setup and readiness)',
+    'graph_checks': 'Succeeded (vertex/edge CRUD, index maintenance and rollback)',
     'cross_request_reads': 'passed before and after Pod recreation',
     'cleanup': 'passed', 'images': images}, indent=2) + '\n')
 PY
