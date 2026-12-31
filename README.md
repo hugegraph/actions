@@ -47,7 +47,7 @@ proof of compatible application interfaces.
 
 ## Helm charts
 
-[Publish HugeGraph Helm](.github/workflows/publish_helm.yml) runs daily at 23:00 UTC alongside the latest PD/Store/Server image check, or manually with **Run workflow**. It packages `apache/hugegraph`'s `helm/hugegraph` directory for HugeGraph **1.8.0 and later**. The Chart is named `hugegraph-helm`.
+[Publish HugeGraph Helm](.github/workflows/publish_helm.yml) runs after the daily PD/Store/Server image workflow succeeds, or manually with **Run workflow**. The automatic run uses the Apache commit recorded by the image publisher in `LAST_SERVER_HASH`. Manual image builds do not start Helm publication. It packages `apache/hugegraph`'s `helm/hugegraph` directory for HugeGraph **1.8.0 and later**. The Chart is named `hugegraph-helm`.
 
 ![HugeGraph Helm validation and publication flow](.github/assets/helm-publishing-flow.png)
 
@@ -109,4 +109,16 @@ If publication stops partway through, use **Re-run failed jobs** to reuse the te
 
 See [workflow maintenance](docs/workflow-maintenance.md) for registry access, recovery limits, build conventions and local checks. Keep component settings in entry workflows and shared behavior in the reusable [image publisher](.github/workflows/_publish_image_reusable.yml), [PD/Store/Server publisher](.github/workflows/_publish_pd_store_server_reusable.yml), and [Python builder](.github/workflows/_build_python_reusable.yml).
 
-Other entry points include [release validation](.github/workflows/validate-release.yml), [Artifact Hub metadata](.github/workflows/publish_helm_metadata.yml), and the remaining [workflows](.github/workflows).
+## Validate an Apache release candidate
+
+Use [Validate Apache Release in HugeGraph Doc](https://github.com/hugegraph/hugegraph-doc/actions/workflows/validate-release.yml) and the [ASF validation guide](https://github.com/apache/hugegraph-doc/blob/master/dist/README.md). The former Java 8/11 incubator workflow has been retired. Validation uses public artifacts. Keep signing and staging credentials with the release manager.
+
+Use the Server staging ID from the publisher receipt, the candidate SVN path, the NOTICE end year and the planned optional components. Run this helper from a checkout with an authenticated GitHub CLI. It prints a command by default. Append `--dispatch` to start verification after checking the inputs.
+
+```sh
+bash .github/scripts/validate-rc.sh "$VERSION" "$YEAR" "$SVN_PATH" "$SERVER_STAGE_ID" "$GPG_FINGERPRINT" "$OPTIONAL_COMPONENTS"
+```
+
+The helper checks that the organization validator matches ASF master. A successful source prevalidation does not verify the signed candidate. Review each platform result and keep manual license findings with the candidate.
+
+Other entry points include [Artifact Hub metadata](.github/workflows/publish_helm_metadata.yml), and the remaining [workflows](.github/workflows).
